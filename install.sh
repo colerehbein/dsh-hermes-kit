@@ -75,11 +75,11 @@ for pkg in model-picker projects-page toolbox; do
 done
 
 # Third-party plugin patches. @michengai/dsh-codex-ui renders the whole sidebar
-# nav and both of its defects bite hardest on a profile with many plugins:
-#   - the expanded More list grows past the sidebar and clips the footer
-#   - its header-motion sync re-scans the document on every DOM mutation
-# Each script is idempotent and exits 0 when the package is not installed.
-for patch in patch-codex-ui-sidebar patch-codex-ui-motion; do
+# nav, and its header-motion sync re-scans the document on every DOM mutation,
+# which is what pinned a core. The script is idempotent and exits 0 when the
+# package is not installed. (An earlier script also capped the expanded plugin
+# list; it was withdrawn because it spliced a selector and broke the sidebar.)
+for patch in patch-codex-ui-motion; do
   [ -f "$here/scripts/$patch.sh" ] || continue
   if [ "$dry" -eq 1 ]; then
     say "would: bash scripts/$patch.sh"
