@@ -50,7 +50,17 @@ window.__ModuleLoader__.load({
 .dsh-hmp-trigger:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .dsh-hmp-trigger:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
 .dsh-hmp-label{text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden}
-.dsh-hmp-caption{color:var(--dsw-alias-label-caption);flex-shrink:1000;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.dsh-hmp-caption{margin-left:4px;color:var(--dsw-alias-label-caption);flex-shrink:1000;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.dsh-hmp-seat{display:flex;align-items:center;gap:2px;min-width:0}
+.dsh-hmp-level{flex:none;display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px 0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:0 0;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:1;cursor:pointer;white-space:nowrap;text-transform:capitalize}
+.dsh-hmp-level:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
+.dsh-hmp-level[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l2)}
+.dsh-hmp-level:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.dsh-hmp-level:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
+.dsh-hmp-levelMenu{position:fixed;z-index:1150;box-sizing:border-box;min-width:140px;max-height:320px;overflow-y:auto;display:flex;flex-direction:column;gap:1px;padding:4px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+.dsh-hmp-levelOpt{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 8px;border:0;border-radius:var(--dsw-radius-sm);background:0 0;color:inherit;font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer;white-space:nowrap;text-transform:capitalize}
+.dsh-hmp-levelOpt:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dsh-hmp-levelOpt[aria-checked=true]{color:var(--dsw-alias-label-primary);font-weight:500}
 .dsh-hmp-chev{color:var(--dsw-alias-label-caption);flex:none;transition:transform .12s}
 .dsh-hmp-chevOpen{transform:rotate(180deg)}
 .dsh-hmp-panel{position:fixed;z-index:1100;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding:4px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
@@ -550,6 +560,9 @@ window.__ModuleLoader__.load({
       const currentEffort = effortCaption(currentModel?.reasoning, state.current?.reasoningEffort ?? currentModel?.reasoning?.defaultEffort, t)
 
       const loadRef = useRef(load)
+      const triggerRef = useRef(null)
+      const [levelMenu, setLevelMenu] = useState(null)
+      const levelPickerAnchor = useRef(null)
       loadRef.current = load
       useEffect(() => {
         if (open) loadRef.current()
@@ -571,8 +584,29 @@ window.__ModuleLoader__.load({
         }
       }, [open])
 
+      useEffect(() => {
+        if (levelMenu === null) return undefined
+        const onDown = (event) => {
+          if (levelPickerAnchor.current?.contains(event.target) === true) return
+          if (event.target?.closest?.('.dsh-hmp-levelMenu') !== null && event.target?.closest?.('.dsh-hmp-levelMenu') !== undefined) return
+          setLevelMenu(null)
+        }
+        const onResize = () => setLevelMenu(null)
+        const onKey = (event) => {
+          if (event.key === 'Escape') setLevelMenu(null)
+        }
+        document.addEventListener('mousedown', onDown)
+        window.addEventListener('resize', onResize)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('mousedown', onDown)
+          window.removeEventListener('resize', onResize)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [levelMenu])
+
       const measure = useCallback(() => {
-        const trigger = rootRef.current?.querySelector('button')
+        const trigger = triggerRef.current ?? rootRef.current?.querySelector('button')
         if (trigger === null || trigger === undefined) return
         const rect = trigger.getBoundingClientRect()
         const width = Math.min(400, Math.max(280, rect.width + 160), window.innerWidth - 24)
@@ -815,6 +849,86 @@ window.__ModuleLoader__.load({
         return lines.join('\n')
       }
 
+      /**
+       * Composer-level reasoning control. The model menu already offers the
+       * levels, but changing how hard the model thinks is a one-click decision
+       * that should not require opening a searchable 621-model list first, so
+       * the same choices live beside the model button in the composer row.
+       */
+      const levelEfforts = currentModel === undefined ? [] : currentModel.reasoning?.efforts || []
+      // currentEffort above is the display NAME; the radio state needs the id.
+      const currentLevelId = currentModel?.reasoning === undefined
+        ? undefined
+        : state.current?.reasoningEffort ?? currentModel.reasoning.defaultEffort
+      const levelShown = currentEffort === undefined ? t('effort.default') : currentEffort
+      const levelControl =
+        currentModel === undefined || currentModel.reasoning === undefined
+          ? null
+          : h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-hmp-level',
+                ref: levelPickerAnchor,
+                disabled: locked === true || available === false,
+                'aria-haspopup': 'menu',
+                'aria-expanded': levelMenu !== null,
+                'aria-label': t('effort.choose', { model: currentModel.name || currentModel.id }),
+                title: hoverTitle(currentGroup ?? { id: currentModel.id, name: currentModel.id }, currentModel),
+                onClick: (event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (levelMenu !== null) {
+                    setLevelMenu(null)
+                    return
+                  }
+                  setOpen(false)
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  setLevelMenu({ left: Math.max(8, Math.min(rect.left, window.innerWidth - 160)), bottom: Math.max(8, window.innerHeight - rect.top + 6) })
+                },
+              },
+              levelShown,
+              ChevronIcon({ open: levelMenu !== null }),
+            )
+      const levelPortal =
+        levelMenu === null || currentModel === undefined
+          ? null
+          : ReactDOM.createPortal(
+              h(
+                'div',
+                {
+                  className: 'dsh-hmp-levelMenu',
+                  role: 'menu',
+                  'aria-label': t('effort.group'),
+                  style: { left: levelMenu.left, bottom: levelMenu.bottom },
+                },
+                [undefined, ...levelEfforts.map((level) => level.id)].map((level) => {
+                  const label =
+                    level === undefined
+                      ? t('effort.default')
+                      : levelEfforts.find((entry) => entry.id === level)?.name ?? level
+                  const checked = (currentLevelId ?? undefined) === level
+                  return h(
+                    'button',
+                    {
+                      type: 'button',
+                      key: level === undefined ? 'default' : level,
+                      role: 'menuitemradio',
+                      'aria-checked': checked,
+                      className: 'dsh-hmp-levelOpt',
+                      onClick: () => {
+                        setLevelMenu(null)
+                        if (currentGroup !== undefined) void choose(currentGroup, currentModel, level === undefined ? null : level)
+                      },
+                    },
+                    h('span', null, label),
+                    checked ? h('span', { className: 'dsh-hmp-check' }, CheckIcon()) : null,
+                  )
+                }),
+              ),
+              document.body,
+            )
+
       const pendingKey =
         state.pending === null || state.pending === undefined ? null : pairKey(state.pending.provider, state.pending.model)
 
@@ -823,6 +937,7 @@ window.__ModuleLoader__.load({
         {
           type: 'button',
           className: 'dsh-hmp-trigger',
+          ref: triggerRef,
           disabled: locked === true || available === false,
           'aria-haspopup': 'dialog',
           'aria-expanded': open,
@@ -832,14 +947,19 @@ window.__ModuleLoader__.load({
               : [providerName(currentGroup) || currentGroup.id, currentModel.id, currentEffort]
                   .filter((part) => typeof part === 'string' && part !== '')
                   .join(' · '),
-          onClick: () => setOpen((previous) => !previous),
+          onClick: () => {
+            setLevelMenu(null)
+            setOpen((previous) => !previous)
+          },
         },
         h('span', { className: 'dsh-hmp-label' }, currentLabel),
         currentEffort === undefined ? null : h('span', { className: 'dsh-hmp-caption' }, currentEffort),
         ChevronIcon({ open }),
       )
 
-      if (!open) return h('div', { className: 'dsh-hmp-root', ref: rootRef }, trigger)
+      const seat = h('div', { className: 'dsh-hmp-root', ref: rootRef }, h('div', { className: 'dsh-hmp-seat' }, trigger, levelControl), levelPortal)
+
+      if (!open) return seat
 
       const panelStyle = placement === null
         ? { visibility: 'hidden', left: 0, bottom: 0, width: 360 }
@@ -862,7 +982,8 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'dsh-hmp-root', ref: rootRef },
-        trigger,
+        h('div', { className: 'dsh-hmp-seat' }, trigger, levelControl),
+        levelPortal,
         ReactDOM.createPortal(
           h(
           'div',
