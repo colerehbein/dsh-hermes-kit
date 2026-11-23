@@ -50,6 +50,7 @@ window.__ModuleLoader__.load({
 .dsh-hmp-trigger:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .dsh-hmp-trigger:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
 .dsh-hmp-label{text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden}
+.dsh-hmp-seatProv{flex:none;box-sizing:border-box;height:18px;padding:0 5px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:16px;letter-spacing:.02em;white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis}
 .dsh-hmp-caption{margin-left:4px;color:var(--dsw-alias-label-caption);flex-shrink:1000;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .dsh-hmp-seat{display:flex;align-items:center;gap:2px;min-width:0}
 .dsh-hmp-level{flex:none;display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px 0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:0 0;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:1;cursor:pointer;white-space:nowrap;text-transform:capitalize}
@@ -74,6 +75,9 @@ window.__ModuleLoader__.load({
 .dsh-hmp-groupHead{display:flex;align-items:center;gap:4px;width:100%;box-sizing:border-box;border:none;border-left:2px solid transparent;background:0 0;border-radius:0 var(--dsw-radius-sm) var(--dsw-radius-sm) 0;padding:6px 7px 6px 6px;margin-top:2px;cursor:pointer;color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;text-align:left}
 .dsh-hmp-groupHeadActive{border-left-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsh-hmp-groupHead:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dsh-hmp-groupHeadStatic{cursor:default}
+.dsh-hmp-groupHeadStatic:hover{background:0 0}
+
 .dsh-hmp-groupHead:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .dsh-hmp-count{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-caption);font-weight:400;letter-spacing:0}
 .dsh-hmp-row{display:flex;align-items:center;gap:4px;width:100%;box-sizing:border-box;min-height:32px;border:none;background:0 0;border-radius:var(--dsw-radius-md);padding:3px 6px 3px 2px;cursor:pointer;text-align:left;color:inherit;font:inherit}
@@ -525,6 +529,14 @@ window.__ModuleLoader__.load({
         [t],
       )
 
+      // The seat tag has to survive a narrow composer, so it is the provider
+      // id — "commandcode" says which of the four routes the request leaves
+      // by, "Command Code (Claude)" takes a third of the row to say the same.
+      const seatProviderLabel = useCallback(
+        (group) => (group.id === 'deepseek-account' ? 'deepseek' : group.id),
+        [],
+      )
+
       const groups = useMemo(() => {
         const ordered = (state.groups || []).slice()
         ordered.sort((left, right) => {
@@ -629,18 +641,30 @@ window.__ModuleLoader__.load({
 
       const ordered = useMemo(() => {
         const favoritesSet = new Set(favorites)
-        return groups.map((group) => {
-          const models = group.models
-            .map((model) => {
-              const match = matchRow(group, model, normalized)
-              return match === null ? null : { group, model, match }
-            })
-            .filter((entry) => entry !== null)
-            .sort((left, right) => left.match.score - right.match.score)
-            .filter((entry) => visibleKeys.has(familyKey(group.id, entry.model.id)))
-            .filter((entry) => normalized !== '' || !favoritesSet.has(pairKey(group.id, entry.model.id)))
-          return { group, models }
-        })
+        const rows = []
+        for (const group of groups) {
+          for (const model of group.models) {
+            const match = matchRow(group, model, normalized)
+            if (match !== null) rows.push({ group, model, match })
+          }
+        }
+        // A query reshapes the menu first and the groups second. Hermes answers
+        // "claude" with one flat list-ranked section rather than five provider
+        // sections whose order is arbitrary; grouping here would also hide a
+        // row whenever its provider happens to be collapsed.
+        if (normalized !== '') {
+          rows.sort((left, right) => left.match.score - right.match.score)
+          return [{ group: null, models: rows }]
+        }
+        for (const row of rows) {
+          if (!visibleKeys.has(familyKey(row.group.id, row.model.id))) row.match = null
+        }
+        return groups.map((group) => ({
+          group,
+          models: rows
+            .filter((row) => row.group === group && row.match !== null)
+            .filter((row) => !favoritesSet.has(pairKey(group.id, row.model.id))),
+        }))
       }, [groups, normalized, favorites, visibleKeys])
 
       const favoriteRows = useMemo(() => {
@@ -662,7 +686,7 @@ window.__ModuleLoader__.load({
 
       const isGroupCollapsed = useCallback(
         (group) => {
-          if (normalized !== '') return false
+          if (group === null || normalized !== '') return false
           if (collapsed.includes(group.id)) return true
           // The group holding the model in use is never auto-collapsed: with
           // 400-model providers the menu would otherwise open with the current
@@ -957,7 +981,24 @@ window.__ModuleLoader__.load({
         ChevronIcon({ open }),
       )
 
-      const seat = h('div', { className: 'dsh-hmp-root', ref: rootRef }, h('div', { className: 'dsh-hmp-seat' }, trigger, levelControl), levelPortal)
+      // Beside the button, not only in its tooltip: the tooltip needs a hover
+      // and a second of patience, while "which provider am I talking to" is
+      // the question a 600-model catalog makes people ask constantly.
+      const seatProvider =
+        currentGroup === undefined
+          ? null
+          : h(
+              'span',
+              { className: 'dsh-hmp-seatProv', title: providerName(currentGroup) || currentGroup.id },
+              seatProviderLabel(currentGroup),
+            )
+
+      const seat = h(
+        'div',
+        { className: 'dsh-hmp-root', ref: rootRef },
+        h('div', { className: 'dsh-hmp-seat' }, seatProvider, trigger, levelControl),
+        levelPortal,
+      )
 
       if (!open) return seat
 
@@ -1069,21 +1110,30 @@ window.__ModuleLoader__.load({
             visibleGroups.map((entry) =>
               h(
                 'div',
-                { key: `group:${entry.group.id}` },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className:
-                      'dsh-hmp-groupHead' +
-                      (state.current !== undefined && entry.group.id === state.current.provider ? ' dsh-hmp-groupHeadActive' : ''),
-                    'aria-expanded': !isGroupCollapsed(entry.group),
-                    onClick: () => toggleCollapsed(entry.group),
-                  },
-                  ChevronIcon({ open: !isGroupCollapsed(entry.group) }),
-                  h('span', null, providerName(entry.group)),
-                  h('span', { className: 'dsh-hmp-badge' }, String(entry.models.length)),
-                ),
+                { key: entry.group === null ? 'results' : `group:${entry.group.id}` },
+                entry.group === null
+                  ? h(
+                      'div',
+                      { className: 'dsh-hmp-groupHead dsh-hmp-groupHeadStatic' },
+                      h('span', null, t('section.results')),
+                      h('span', { className: 'dsh-hmp-badge' }, String(entry.models.length)),
+                    )
+                  : h(
+                      'button',
+                      {
+                        type: 'button',
+                        className:
+                          'dsh-hmp-groupHead' +
+                          (state.current !== undefined && entry.group.id === state.current.provider
+                            ? ' dsh-hmp-groupHeadActive'
+                            : ''),
+                        'aria-expanded': !isGroupCollapsed(entry.group),
+                        onClick: () => toggleCollapsed(entry.group),
+                      },
+                      ChevronIcon({ open: !isGroupCollapsed(entry.group) }),
+                      h('span', null, providerName(entry.group)),
+                      h('span', { className: 'dsh-hmp-badge' }, String(entry.models.length)),
+                    ),
                 isGroupCollapsed(entry.group) ? null : entry.models.map((row) => renderRow(row, false)),
               ),
             ),
@@ -1406,6 +1456,7 @@ window.__ModuleLoader__.load({
       'search': 'Search models…',
       'search.clear': 'Clear search',
       'section.favorites': 'Favorites',
+      'section.results': 'Results',
       'status.loading': 'Loading models…',
       'status.empty': 'No models match.',
       'retry': 'Retry',
@@ -1439,6 +1490,7 @@ window.__ModuleLoader__.load({
       'search': '搜索模型…',
       'search.clear': '清除搜索',
       'section.favorites': '收藏',
+      'section.results': '搜索结果',
       'status.loading': '正在加载模型…',
       'status.empty': '没有匹配的模型。',
       'retry': '重试',
