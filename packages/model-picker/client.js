@@ -25,11 +25,18 @@ window.__ModuleLoader__.load({
     /** localStorage key of starred provider::model pairs. */
     const FAV_KEY = 'dsh.hermes-model-picker.favorites'
     /** localStorage key of collapsed provider ids. */
+    const COLLAPSE_KEY = 'dsh.hermes-model-picker.collapsed'
     /** localStorage key of explicitly visible family keys; null = never curated. */
     const VISIBLE_KEY = 'dsh.hermes-model-picker.visible'
     /** localStorage key of keys judged at the last save, so new arrivals default on. */
     const KNOWN_KEY = 'dsh.hermes-model-picker.known'
-    const COLLAPSE_KEY = 'dsh.hermes-model-picker.collapsed'
+    /**
+     * localStorage key of the reasoning level last chosen for one
+     * provider::model. The Host only remembers the level of the model in use,
+     * so switching away and back would silently reset a deliberate choice;
+     * this keeps the level sticky per model the way the Hermes menu does.
+     */
+    const EFFORTS_KEY = 'dsh.hermes-model-picker.efforts'
     const OPENED_KEY = 'dsh.hermes-model-picker.opened'
     /** Groups above this size start collapsed so a 400-model provider is one row, not 400. */
     const AUTO_COLLAPSE_AT = 30
@@ -71,9 +78,12 @@ window.__ModuleLoader__.load({
 .dsh-hmp-nameText{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .dsh-hmp-hit{color:var(--dsw-alias-state-business-primary);font-weight:500}
 .dsh-hmp-badge{flex:none;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;padding:0 5px;font-size:10px;line-height:14px;color:var(--dsw-alias-label-tertiary)}
-.dsh-hmp-rowChev{flex:none;width:22px;height:22px;border:none;background:0 0;padding:0;border-radius:var(--dsw-radius-sm);display:grid;place-items:center;color:var(--dsw-alias-label-caption);opacity:.7;cursor:pointer}
-.dsh-hmp-rowChev:hover{background:var(--dsw-alias-interactive-bg-hover);opacity:1}
-.dsh-hmp-row:hover .dsh-hmp-rowChev{opacity:1;color:var(--dsw-alias-label-secondary)}
+.dsh-hmp-effChip{flex:none;display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 7px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:0 0;color:var(--dsw-alias-label-caption);font:inherit;font-size:11px;line-height:1;cursor:pointer;white-space:nowrap;text-transform:capitalize}
+.dsh-hmp-effChip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
+.dsh-hmp-effChip[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l2)}
+.dsh-hmp-effChipOn{color:var(--dsw-alias-label-secondary);border-color:var(--dsw-alias-border-l2)}
+.dsh-hmp-effDot{width:4px;height:4px;border-radius:999px;background:currentColor;opacity:.5}
+.dsh-hmp-prov{flex:none;color:var(--dsw-alias-label-caption);font-size:11px;line-height:1;margin-left:6px;max-width:34%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-hmp-footRow{display:flex;align-items:center;gap:8px;width:100%;border:none;background:0 0;border-radius:var(--dsw-radius-sm);padding:6px 8px;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-align:left}
 .dsh-hmp-footRow:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsh-hmp-footRow:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
@@ -169,6 +179,30 @@ window.__ModuleLoader__.load({
       try {
         if (list === null) window.localStorage.removeItem(key)
         else window.localStorage.setItem(key, JSON.stringify(list))
+      } catch {
+        /* storage refusal only costs persistence across reloads */
+      }
+    }
+
+    /** Read one string→string map preference; anything else reads as empty. */
+    function readMap(key) {
+      try {
+        const value = JSON.parse(window.localStorage.getItem(key) || '{}')
+        if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
+        const out = {}
+        for (const [name, item] of Object.entries(value)) {
+          if (typeof item === 'string') out[name] = item
+        }
+        return out
+      } catch {
+        return {}
+      }
+    }
+
+    /** Persist one string→string map preference; storage refusal is not fatal. */
+    function writeMap(key, value) {
+      try {
+        window.localStorage.setItem(key, JSON.stringify(value))
       } catch {
         /* storage refusal only costs persistence across reloads */
       }
@@ -284,6 +318,33 @@ window.__ModuleLoader__.load({
       const out = []
       for (let index = 0; index < length; index += 1) out.push(start + index)
       return out
+    }
+
+    /**
+     * Match one catalog row the way the Hermes menu does: the display name
+     * first, then the model slug, then the provider name or id. Only a name hit
+     * is highlighted; a slug or provider hit still surfaces the row, because
+     * "google" and "nous" are how people search a 600-model catalog.
+     * @param group - provider group.
+     * @param model - catalog model.
+     * @param query - lowercased needle; empty matches everything.
+     * @returns matched name indices and sort score, or null for no match.
+     */
+    function matchRow(group, model, query) {
+      if (query === '') return { hits: [], score: 0 }
+      const name = model.name || model.id
+      const byName = matchModel(name, query)
+      if (byName !== null) return byName
+      if (model.id !== name) {
+        const byId = matchModel(model.id, query)
+        if (byId !== null) return { hits: [], score: 4 + byId.score }
+      }
+      for (const text of [group.name, group.id]) {
+        if (typeof text !== 'string' || text === '') continue
+        const byProvider = matchModel(text, query)
+        if (byProvider !== null) return { hits: [], score: 8 + byProvider.score }
+      }
+      return null
     }
 
     /**
@@ -439,6 +500,7 @@ window.__ModuleLoader__.load({
       const [opened, setOpened] = useState(() => readList(OPENED_KEY))
       const [visible, setVisible] = useState(() => readSet(VISIBLE_KEY))
       const [known, setKnown] = useState(() => readSet(KNOWN_KEY))
+      const [effortsTaken, setEffortsTaken] = useState(() => readMap(EFFORTS_KEY))
       const [mode, setMode] = useState('pick')
       const [selectError, setSelectError] = useState(null)
       const [placement, setPlacement] = useState(null)
@@ -536,7 +598,7 @@ window.__ModuleLoader__.load({
         return groups.map((group) => {
           const models = group.models
             .map((model) => {
-              const match = matchModel(model.name || model.id, normalized)
+              const match = matchRow(group, model, normalized)
               return match === null ? null : { group, model, match }
             })
             .filter((entry) => entry !== null)
@@ -568,9 +630,13 @@ window.__ModuleLoader__.load({
         (group) => {
           if (normalized !== '') return false
           if (collapsed.includes(group.id)) return true
+          // The group holding the model in use is never auto-collapsed: with
+          // 400-model providers the menu would otherwise open with the current
+          // selection invisible behind a folded header.
+          if (state.current?.provider === group.id) return false
           return group.models.length > AUTO_COLLAPSE_AT && !opened.includes(group.id)
         },
-        [normalized, collapsed, opened],
+        [normalized, collapsed, opened, state.current],
       )
 
       const rows = useMemo(() => {
@@ -636,20 +702,36 @@ window.__ModuleLoader__.load({
       )
 
       const choose = useCallback(
-        async (group, model, effort) => {
+        async (group, model, effort, options) => {
           setSelectError(null)
+          const key = pairKey(group.id, model.id)
+          let resolved
+          if (effort === null) resolved = model.reasoning?.defaultEffort
+          else if (effort !== undefined) resolved = effort
+          else resolved = model.reasoning === undefined
+            ? undefined
+            : effortsTaken[key] ?? model.reasoning.defaultEffort
           const selection = { provider: group.id, model: model.id }
-          if (effort !== undefined) selection.reasoningEffort = effort
-          else if (model.reasoning?.defaultEffort !== undefined) selection.reasoningEffort = model.reasoning.defaultEffort
+          if (resolved !== undefined) selection.reasoningEffort = resolved
           const result = await select(selection)
           if (result !== undefined && result.ok === false) {
             setSelectError(result.error?.message ?? t('error.select'))
             return
           }
-          setOpen(false)
-          setQuery('')
+          if (effort !== undefined) {
+            const next = { ...effortsTaken }
+            if (effort === null) delete next[key]
+            else next[key] = effort
+            setEffortsTaken(next)
+            writeMap(EFFORTS_KEY, next)
+          }
+          setEffortFor(null)
+          if (options?.keepOpen !== true) {
+            setOpen(false)
+            setQuery('')
+          }
         },
-        [select, t],
+        [effortsTaken, select, t],
       )
 
       const move = useCallback(
@@ -712,6 +794,27 @@ window.__ModuleLoader__.load({
         state.current.provider === group.id &&
         state.current.model === model.id
 
+      /**
+       * Level a row should advertise. The session's own value wins for the
+       * model in use; every other row shows the level last chosen for it, so a
+       * deliberate choice is still there after switching away and back.
+       */
+      const effortOf = (group, model) => {
+        if (model.reasoning === undefined) return undefined
+        if (isCurrent(group, model)) return state.current?.reasoningEffort ?? model.reasoning.defaultEffort
+        return effortsTaken[pairKey(group.id, model.id)] ?? model.reasoning.defaultEffort
+      }
+
+      /** Multi-line hover text: provider, slug, description, level names. */
+      const hoverTitle = (group, model) => {
+        const name = providerName(group) || group.id
+        const lines = [name === group.id ? group.id : `${name} (${group.id})`, model.id]
+        if (typeof model.description === 'string' && model.description !== '') lines.push(model.description)
+        const levels = (model.reasoning?.efforts || []).map((level) => level.name ?? level.id)
+        if (levels.length > 0) lines.push(`${t('effort.group')}: ${levels.join(' · ')}`)
+        return lines.join('\n')
+      }
+
       const pendingKey =
         state.pending === null || state.pending === undefined ? null : pairKey(state.pending.provider, state.pending.model)
 
@@ -723,7 +826,12 @@ window.__ModuleLoader__.load({
           disabled: locked === true || available === false,
           'aria-haspopup': 'dialog',
           'aria-expanded': open,
-          title: t('trigger.title'),
+          title:
+            currentModel === undefined
+              ? t('trigger.title')
+              : [providerName(currentGroup) || currentGroup.id, currentModel.id, currentEffort]
+                  .filter((part) => typeof part === 'string' && part !== '')
+                  .join(' · '),
           onClick: () => setOpen((previous) => !previous),
         },
         h('span', { className: 'dsh-hmp-label' }, currentLabel),
@@ -1070,12 +1178,10 @@ window.__ModuleLoader__.load({
         const current = isCurrent(group, model)
         const starred = favorites.includes(key)
         const effortOpen = effortFor === key
-        const caption = model.reasoning === undefined
-          ? undefined
-          : current
-            ? effortCaption(model.reasoning, state.current?.reasoningEffort ?? model.reasoning.defaultEffort, t)
-            : effortCaption(model.reasoning, model.reasoning.defaultEffort, t)
+        const effective = effortOf(group, model)
+        const caption = model.reasoning === undefined ? undefined : effortCaption(model.reasoning, effective, t)
         const badgeText = model.badge === undefined ? undefined : resolveText(model.badge.text)
+        const hover = hoverTitle(group, model)
 
         return h(
           'div',
@@ -1085,7 +1191,7 @@ window.__ModuleLoader__.load({
             {
               className: 'dsh-hmp-row' + (activeKey === key ? ' dsh-hmp-rowActive' : ''),
               'data-active': activeKey === key ? 'true' : undefined,
-              title: model.description,
+              title: hover,
               role: 'option',
               'aria-selected': current,
               onMouseEnter: () => setActiveKey(key),
@@ -1115,6 +1221,9 @@ window.__ModuleLoader__.load({
                 Highlighted({ hits: match.hits, text: model.name || model.id }),
                 badgeText === undefined ? null : h('span', { className: 'dsh-hmp-badge' }, badgeText),
               ),
+              normalized === '' || (model.name || model.id).toLowerCase().includes((providerName(group) || group.id).toLowerCase())
+                ? null
+                : h('span', { className: 'dsh-hmp-prov' }, providerName(group) || group.id),
             ),
             caption === undefined
               ? null
@@ -1122,21 +1231,17 @@ window.__ModuleLoader__.load({
                   'button',
                   {
                     type: 'button',
-                    className: 'dsh-hmp-rowChev',
+                    className: 'dsh-hmp-effChip' + (current ? ' dsh-hmp-effChipOn' : ''),
                     'aria-label': t('effort.choose', { model: model.name || model.id }),
                     'aria-expanded': effortOpen,
-                    title: caption,
+                    title: hover,
                     onClick: (event) => {
                       event.preventDefault()
                       event.stopPropagation()
                       setEffortFor(effortOpen ? null : key)
                     },
                   },
-                  h(
-                    'span',
-                    { style: { display: 'grid', transform: effortOpen ? 'rotate(90deg)' : 'rotate(-90deg)' } },
-                    ChevronIcon({ open: false }),
-                  ),
+                  caption,
                 ),
             pendingKey === key
               ? h('span', { className: 'dsh-hmp-check' }, '…')
@@ -1153,10 +1258,7 @@ window.__ModuleLoader__.load({
                     level === undefined
                       ? t('effort.default')
                       : (model.reasoning?.efforts || []).find((entry) => entry.id === level)?.name ?? level
-                  const on =
-                    level === undefined
-                      ? current && (state.current?.reasoningEffort ?? model.reasoning?.defaultEffort) === undefined
-                      : current && state.current?.reasoningEffort === level
+                  const on = level === undefined ? effective === undefined : effective === level
                   return h(
                     'button',
                     {
@@ -1164,7 +1266,7 @@ window.__ModuleLoader__.load({
                       key: `effort:${level ?? 'default'}`,
                       className: 'dsh-hmp-effortOpt' + (on ? ' dsh-hmp-effortOptOn' : ''),
                       'aria-pressed': on,
-                      onClick: () => void choose(group, model, level),
+                      onClick: () => void choose(group, model, level === undefined ? null : level, { keepOpen: current }),
                     },
                     label,
                   )
