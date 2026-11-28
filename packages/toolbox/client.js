@@ -94,6 +94,28 @@ window.__ModuleLoader__.load({
 .tbx-prio{flex:none;width:6px;height:6px;border-radius:50%;margin-right:2px}
 .tbx-cardCheck{flex:none;margin:0 2px 0 0;accent-color:var(--dsw-alias-state-business-primary)}
 .tbx-assignee{flex:none;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;padding:0 6px;font-size:10px;line-height:15px;color:var(--dsw-alias-label-tertiary);max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbx-cardMain{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.tbx-cardNoteBtn{flex:none;padding:0;border:0;background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11px;line-height:14px;cursor:pointer;border-radius:3px}
+.tbx-cardNoteBtn:hover{color:var(--dsw-alias-label-primary)}
+.tbx-cardNoteBtn:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.tbx-cardNoteBtn[aria-expanded=true]{color:var(--dsw-alias-state-business-primary)}
+.tbx-cardNote{grid-column:1/-1;margin:2px 0 0;padding:6px 8px;border-left:2px solid var(--dsw-alias-border-l2);border-radius:0 4px 4px 0;background:var(--dsw-alias-interactive-bg-hover);font-size:11.5px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.tbx-cardNote:empty{display:none}
+.tbx-noteEdit{grid-column:1/-1;display:flex;flex-direction:column;gap:4px;margin-top:2px}
+.tbx-noteEdit textarea{width:100%;box-sizing:border-box;min-height:58px;resize:vertical;border:1px solid var(--dsw-alias-border-l1);border-radius:4px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:17px;padding:5px 7px}
+.tbx-noteEdit textarea:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-1px}
+.tbx-mdP{margin:0 0 5px;overflow-wrap:anywhere}
+.tbx-mdP:last-child{margin-bottom:0}
+.tbx-mdUl,.tbx-mdOl{margin:0 0 5px;padding-left:16px}
+.tbx-mdUl li,.tbx-mdOl li{margin:1px 0}
+.tbx-mdCheck{display:inline-block;width:11px;color:var(--dsw-alias-label-tertiary)}
+.tbx-mdHead{margin:7px 0 3px;font-size:12px;font-weight:500;line-height:16px;color:var(--dsw-alias-label-primary)}
+.tbx-mdHead[data-level='1']{font-size:12.5px}
+.tbx-mdCode{padding:0 3px;border-radius:3px;background:var(--dsw-alias-bg-layer-2);font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11px}
+.tbx-mdPre{margin:0 0 5px;padding:6px 8px;border-radius:4px;background:var(--dsw-alias-bg-layer-2);font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11px;line-height:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.tbx-mdQuote{margin:0 0 5px;padding:2px 0 2px 8px;border-left:2px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-tertiary)}
+.tbx-mdRule{margin:6px 0;border:0;border-top:.5px solid var(--dsw-alias-border-l1)}
+.tbx-mdLink{color:var(--dsw-alias-state-business-primary);text-decoration:underline}
 .tbx-cardArchived{opacity:.55}
 .tbx-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px;margin:6px 0 12px}
 .tbx-stat{border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);padding:7px 9px;background:var(--dsw-alias-bg-layer-1)}
@@ -362,6 +384,10 @@ window.__ModuleLoader__.load({
       const [showArchived, setShowArchived] = useState(false)
       const [renaming, setRenaming] = useState(null)
       const [boardName, setBoardName] = useState('')
+      // Which card's notes are expanded, and the note being edited on it.
+      // Notes are markdown source; the panel renders them, nothing parses them.
+      const [openNote, setOpenNote] = useState(null)
+      const [noteDraft, setNoteDraft] = useState(null)
       const drag = useRef(null)
       const saveTimer = useRef(null)
 
@@ -694,8 +720,33 @@ window.__ModuleLoader__.load({
                         onChange: () => toggleSelected(card.id),
                       }),
                       priorityDot(card.priority || 'normal'),
-                      h('span', { className: 'tbx-cardText' }, card.text),
+                      h(
+                        'span',
+                        { className: 'tbx-cardMain' },
+                        h('span', { className: 'tbx-cardText' }, card.text),
+                        card.note
+                          ? (openNote === card.id
+                              ? h('div', { className: 'tbx-cardNote' }, renderMarkdown(card.note))
+                              : null)
+                          : null,
+                      ),
                       card.assignee ? h('span', { className: 'tbx-assignee' }, card.assignee) : null,
+                      h('button', {
+                        type: 'button',
+                        className: 'tbx-cardNoteBtn',
+                        'aria-label': t(card.note ? 'board.noteOpen' : 'board.noteAdd'),
+                        'aria-expanded': openNote === card.id,
+                        title: t(card.note ? 'board.noteOpen' : 'board.noteAdd'),
+                        onClick: () => {
+                          if (openNote === card.id) {
+                            setOpenNote(null)
+                            setNoteDraft(null)
+                          } else {
+                            setOpenNote(card.id)
+                            setNoteDraft(card.note || '')
+                          }
+                        },
+                      }, card.note ? '✎' : '＋'),
                       h('button', {
                         type: 'button',
                         className: 'tbx-cardX',
@@ -703,6 +754,52 @@ window.__ModuleLoader__.load({
                         onClick: () => removeCards([card.id]),
                       }, '×'),
                     ),
+                    openNote === card.id && noteDraft !== null
+                      ? h(
+                          'div',
+                          { className: 'tbx-noteEdit' },
+                          h('textarea', {
+                            autoFocus: true,
+                            value: noteDraft,
+                            'aria-label': t('board.noteLabel', { text: card.text }),
+                            placeholder: t('board.notePlaceholder'),
+                            onChange: (event) => setNoteDraft(event.target.value),
+                            onKeyDown: (event) => {
+                              // Escape abandons the edit; ⌘/Ctrl+Enter commits, because
+                              // Enter has to stay available for a newline in prose.
+                              if (event.key === 'Escape') {
+                                event.preventDefault()
+                                setOpenNote(null)
+                                setNoteDraft(null)
+                              } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                                event.preventDefault()
+                                patchCard(card.id, { note: noteDraft.slice(0, 4000) })
+                                setNoteDraft(null)
+                              }
+                            },
+                          }),
+                          h(
+                            'div',
+                            { className: 'tbx-addRow' },
+                            h('button', {
+                              type: 'button',
+                              className: 'tbx-btn',
+                              onClick: () => {
+                                patchCard(card.id, { note: noteDraft.slice(0, 4000) })
+                                setNoteDraft(null)
+                              },
+                            }, t('board.save')),
+                            h('button', {
+                              type: 'button',
+                              className: 'tbx-btn',
+                              onClick: () => {
+                                setOpenNote(null)
+                                setNoteDraft(null)
+                              },
+                            }, t('board.cancel')),
+                          ),
+                        )
+                      : null,
               )),
               dropAt !== null && dropAt.column === column.id && dropAt.index >= cards.length
                 ? h('div', { className: 'tbx-drop' })
@@ -712,6 +809,97 @@ window.__ModuleLoader__.load({
           }),
         ),
       )
+    }
+
+    /**
+     * Render a small subset of markdown as React nodes.
+     *
+     * A note is written for a human, so the panel shows it formatted rather
+     * than as source. Only what a note actually uses is supported — headings,
+     * bullets, numbered lists, task boxes, `code`, **bold**, *italic*, links,
+     * blockquotes and rules — and every branch produces text nodes only, so a
+     * note can never inject markup.
+     * @param source - markdown text.
+     */
+    function renderMarkdown(source) {
+      const lines = String(source || '').replace(/\r\n/g, '\n').split('\n')
+      const blocks = []
+      let list = null
+      let quote = []
+      let code = null
+      const flushList = () => {
+        if (list === null) return
+        blocks.push(h(list.ordered ? 'ol' : 'ul', { key: `l${blocks.length}`, className: list.ordered ? 'tbx-mdOl' : 'tbx-mdUl' },
+          list.items.map((item, index) => h('li', { key: index }, item.checked === undefined ? item.nodes : [h('span', { key: 'c', className: 'tbx-mdCheck', 'aria-hidden': 'true' }, item.checked ? '✓' : '□'), ' ', item.nodes]))))
+        list = null
+      }
+      const flushQuote = () => {
+        if (quote.length === 0) return
+        blocks.push(h('blockquote', { key: `q${blocks.length}`, className: 'tbx-mdQuote' }, renderMarkdown(quote.join('\n'))))
+        quote = []
+      }
+      for (const raw of lines) {
+        if (code !== null) {
+          if (/^```/.test(raw.trim())) {
+            blocks.push(h('pre', { key: `p${blocks.length}`, className: 'tbx-mdPre' }, code.join('\n')))
+            code = null
+          } else {
+            code.push(raw)
+          }
+          continue
+        }
+        const line = raw.trim()
+        if (/^```/.test(line)) { flushList(); flushQuote(); code = []; continue }
+        if (/^\s*$/.test(line)) { flushList(); flushQuote(); continue }
+        if (/^>\s?/.test(line)) { flushList(); quote.push(raw.replace(/^\s*>\s?/, '')); continue }
+        flushQuote()
+        const heading = /^(#{1,6})\s+(.*)$/.exec(line)
+        if (heading !== null) {
+          flushList()
+          blocks.push(h(`h${Math.min(heading[1].length + 1, 6)}`, { key: `h${blocks.length}`, className: 'tbx-mdHead', 'data-level': String(heading[1].length) }, inlineMarkdown(heading[2])))
+          continue
+        }
+        if (/^(-{3,}|\*{3,})$/.test(line)) { flushList(); blocks.push(h('hr', { key: `r${blocks.length}`, className: 'tbx-mdRule' })); continue }
+        const task = /^[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(line)
+        const bullet = /^[-*+]\s+(.*)$/.exec(line)
+        const ordered = /^\d+[.)]\s+(.*)$/.exec(line)
+        if (task !== null || bullet !== null || ordered !== null) {
+          const wantOrdered = ordered !== null
+          if (list === null || list.ordered !== wantOrdered) { flushList(); list = { ordered: wantOrdered, items: [] } }
+          if (task !== null) list.items.push({ checked: task[1].toLowerCase() === 'x', nodes: inlineMarkdown(task[2]) })
+          else list.items.push({ nodes: inlineMarkdown((bullet ?? ordered)[1]) })
+          continue
+        }
+        flushList()
+        blocks.push(h('p', { key: `t${blocks.length}`, className: 'tbx-mdP' }, inlineMarkdown(line)))
+      }
+      if (code !== null) blocks.push(h('pre', { key: `p${blocks.length}`, className: 'tbx-mdPre' }, code.join('\n')))
+      flushList()
+      flushQuote()
+      return blocks
+    }
+
+    /** Inline markdown: `code`, **bold**, *italic*, [text](url). Text only, never HTML. */
+    function inlineMarkdown(text) {
+      const out = []
+      const pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)|(\[[^\]]+\]\(([^)\s]+)\))/g
+      let last = 0
+      let match
+      let key = 0
+      while ((match = pattern.exec(text)) !== null) {
+        if (match.index > last) out.push(text.slice(last, match.index))
+        if (match[1] !== undefined) out.push(h('code', { key: key++, className: 'tbx-mdCode' }, match[1].slice(1, -1)))
+        else if (match[2] !== undefined) out.push(h('strong', { key: key++ }, match[2].slice(2, -2)))
+        else if (match[3] !== undefined) out.push(h('em', { key: key++ }, match[3].slice(1, -1)))
+        else if (match[4] !== undefined) {
+          // Only http(s) links render as links; anything else stays plain text.
+          const label = match[4].slice(1, match[4].indexOf(']'))
+          out.push(/^https?:\/\//i.test(match[5]) ? h('a', { key: key++, className: 'tbx-mdLink', href: match[5], target: '_blank', rel: 'noreferrer noopener' }, label) : `${label} (${match[5]})`)
+        }
+        last = pattern.lastIndex
+      }
+      if (last < text.length) out.push(text.slice(last))
+      return out.length === 1 && typeof out[0] === 'string' ? out[0] : out
     }
 
     function CommandTab({ t, stop, open, send }) {
@@ -1671,6 +1859,10 @@ window.__ModuleLoader__.load({
       'providers.testFailed': 'failed',
       'providers.empty': 'No model calls recorded yet.',
       'board.note': 'Drag cards between columns. Saved to ~/.dsh/toolbox/board.json.',
+      'board.noteOpen': 'Show notes',
+      'board.noteAdd': 'Add notes',
+      'board.noteLabel': 'Notes for {text}',
+      'board.notePlaceholder': 'Markdown notes · ⌘⏎ saves, Esc cancels',
       'board.saved': 'Saved.',
       'board.newName': 'Board {count}',
       'board.todo': 'Todo',
@@ -1834,6 +2026,10 @@ window.__ModuleLoader__.load({
       'providers.testFailed': 'Failed',
       'providers.empty': 'No model calls recorded yet.',
       'board.note': 'Drag a card to another column. Saved at ~/.dsh/toolbox/board.json.',
+      'board.noteOpen': '展开备注',
+      'board.noteAdd': '添加备注',
+      'board.noteLabel': '{text} 的备注',
+      'board.notePlaceholder': 'Markdown 备注 · ⌘⏎ 保存，Esc 取消',
       'board.saved': 'Saved.',
       'board.newName': 'Kanban {count}',
       'board.todo': 'Todo',

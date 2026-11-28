@@ -410,6 +410,9 @@ function cleanCard(card) {
     assignee: String(card?.assignee || '').slice(0, 60),
     priority: ['low', 'normal', 'high'].includes(card?.priority) ? card.priority : 'normal',
     archived: card?.archived === true,
+    // Free-form notes, kept as markdown source: the panel renders it, the tool
+    // returns it verbatim, and nothing here parses it.
+    note: String(card?.note || '').slice(0, 4000),
     createdAt: Number.isFinite(card?.createdAt) ? card.createdAt : Date.now(),
   }
 }
@@ -867,9 +870,9 @@ export function apply(ctx) {
     defineTool({
       name: 'toolbox_kanban',
       description:
-        'Read or change the shared kanban boards shown in the Harness Kanban panel. Actions: list, add, move, remove, archive, assign, priority. Cards are identified by their exact text or id; columns by id or title (Todo/Doing/Done); boards by id or name (defaults to the active board).',
+        'Read or change the shared kanban boards shown in the Harness Kanban panel. Actions: list, add, move, remove, archive, assign, priority, note. Cards are identified by their exact text or id; columns by id or title (Todo/Doing/Done); boards by id or name (defaults to the active board).',
       parameters: {
-        action: { type: 'string', description: 'One of: list, add, move, remove, archive, assign, priority.', required: true },
+        action: { type: 'string', description: 'One of: list, add, move, remove, archive, assign, priority, note.', required: true },
         board: { type: 'string', description: 'Board id or name. Defaults to the active board.' },
         column: { type: 'string', description: 'Target column id or title (Todo, Doing, Done). Defaults to Todo for add.' },
         text: { type: 'string', description: 'Card text for add.' },
@@ -877,6 +880,7 @@ export function apply(ctx) {
         position: { type: 'number', description: 'Zero-based position inside the target column for move; omit to append.' },
         assignee: { type: 'string', description: 'Assignee for add/assign; an empty string clears it.' },
         priority: { type: 'string', description: 'low, normal or high, for add/priority.' },
+        note: { type: 'string', description: 'Markdown notes for add/note; an empty string clears them.' },
       },
       output: {
         schema: {
@@ -901,7 +905,7 @@ export function apply(ctx) {
           if (text === '') throw new Error('kanban add requires text')
           const column = columnOf(board, args.column)
           if (column === undefined) throw new Error(`unknown column: ${args.column}`)
-          column.cards.push(cleanCard({ text, assignee: args.assignee, priority: args.priority }))
+          column.cards.push(cleanCard({ text, assignee: args.assignee, priority: args.priority, note: args.note }))
           message = `Added "${text}" to ${board.name} / ${column.title}.`
         } else if (action === 'move') {
           const found = cardOf(board, args.card)
@@ -934,6 +938,12 @@ export function apply(ctx) {
           if (!['low', 'normal', 'high'].includes(level)) throw new Error('priority must be low, normal or high')
           found.card.priority = level
           message = `Set "${found.card.text}" to ${level} priority.`
+        } else if (action === 'note') {
+          const found = cardOf(board, args.card)
+          if (found === undefined) throw new Error(`card not found: ${args.card}`)
+          const note = String(args.note ?? '').slice(0, 4000)
+          found.card.note = note
+          message = note === '' ? `Cleared the notes on "${found.card.text}".` : `Updated the notes on "${found.card.text}".`
         } else if (action !== 'list') {
           throw new Error(`unknown action: ${args.action}`)
         }

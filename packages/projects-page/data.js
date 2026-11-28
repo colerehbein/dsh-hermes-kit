@@ -472,3 +472,68 @@ export async function docsPayload(slug) {
   }
   return { project: { id: project.id, name: project.name, path: project.path }, docs }
 }
+
+/**
+ * Flip one TODO.md checkbox and write the file back.
+ *
+ * The client cannot name a path: it sends a project id from the registry plus
+ * the line index the page already rendered, and this reads that project's own
+ * `TODO.md`. The expected mtime is required, so a file that changed since the
+ * page read it is refused rather than silently overwriting an edit made in an
+ * editor between the read and the click.
+ *
+ * @param input - project id, zero-based line index, wanted state, expected mtime.
+ */
+export async function toggleTodo(input) {
+  const id = typeof input?.id === 'string' ? input.id : ''
+  const line = Number(input?.line)
+  const wantDone = input?.done === true
+  const expected = typeof input?.expectedMtime === 'string' ? input.expectedMtime : ''
+  if (id === '') return { error: 'missing-project' }
+  if (!Number.isInteger(line) || line < 0) return { error: 'bad-line' }
+  if (expected === '') return { error: 'missing-mtime' }
+  const project = (await loadProjects()).find((entry) => entry.id === id)
+  if (project === undefined) return { error: 'unknown-project' }
+
+  const file = path.join(project.path, 'TODO.md')
+  let stats
+  try {
+    stats = await fs.stat(file)
+  } catch {
+    return { error: 'no-todo' }
+  }
+  const currentMtime = stats.mtime.toISOString()
+  if (currentMtime !== expected) return { error: 'changed-on-disk', mtime: currentMtime }
+  if (stats.size > TODO_MAX_BYTES) return { error: 'too-large' }
+
+  const text = await fs.readFile(file, 'utf8')
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = text.split(/\r?\n/u)
+  if (line >= lines.length) return { error: 'bad-line', mtime: currentMtime }
+  const target = lines[line].trim()
+  const opening = OPEN_ITEM.test(target)
+  const closing = DONE_ITEM.test(target)
+  if (!opening && !closing) return { error: 'not-a-checkbox', mtime: currentMtime }
+  // Keep the indentation and everything after the box: only the marker changes.
+  const indent = lines[line].slice(0, lines[line].length - lines[line].trimStart().length)
+  const rest = target.slice(5)
+  lines[line] = `${indent}- [${wantDone ? 'x' : ' '}]${rest}`
+
+  await fs.writeFile(file, lines.join(eol), 'utf8')
+  // Give the write a settled mtime; without this a fast click pair can see the
+  // pre-write value again and report a phantom conflict.
+  try {
+    await fs.utimes(file, new Date(), new Date())
+  } catch {
+    /* an utimes failure only costs the settle, not the write */
+  }
+  const after = await fs.stat(file)
+  const refreshed = await readTodo(project.path)
+  return {
+    ok: true,
+    line,
+    done: wantDone,
+    mtime: after.mtime.toISOString(),
+    todo: refreshed,
+  }
+}

@@ -3,11 +3,12 @@
  *
  * It exposes exactly two read-only JSON routes on the authenticated `/api`
  * channel — the project list and one opened project — and reads the local
- * TODO.md files plus ~/.dsh/projects/sessions.jsonl for them. Nothing is
- * written back, and no request can name a path: the client sends a project id
- * that must match the fixed list in ./data.js.
+ * TODO.md files plus ~/.dsh/projects/sessions.jsonl for them. The one write is
+ * `/todo` — a single checkbox flip in a project's TODO.md, gated on the mtime
+ * the page last saw. No request can name a path: the client sends a project id
+ * that must match the registry in ./data.js.
  */
-import { detailPayload, docsPayload, listPayload, marksPayload } from './data.js'
+import { detailPayload, docsPayload, listPayload, marksPayload, toggleTodo } from './data.js'
 
 /** Shared prefix of this plugin's exact Fetch routes. */
 const ROUTE_BASE = '/api/projects-page'
@@ -106,5 +107,34 @@ export function apply(ctx) {
         },
       }),
     'projects-view: detail route',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: `${ROUTE_BASE}/todo`,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: async (request) => {
+          let body
+          try {
+            body = await request.json()
+          } catch {
+            return json({ error: 'bad-json' }, 400)
+          }
+          try {
+            const payload = await toggleTodo(body)
+            // A conflict is the reader's to resolve: 409 says "reread, then retry".
+            if ('error' in payload) {
+              const status = payload.error === 'changed-on-disk' ? 409 : payload.error === 'unknown-project' || payload.error === 'no-todo' ? 404 : 400
+              return json(payload, status)
+            }
+            return json(payload)
+          } catch (error) {
+            return json({ error: error instanceof Error ? error.message : String(error) }, 500)
+          }
+        },
+      }),
+    'projects-view: todo toggle route',
   )
 }

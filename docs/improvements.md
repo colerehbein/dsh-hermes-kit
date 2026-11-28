@@ -39,7 +39,10 @@ Ten to fifteen concrete next steps for every surface shipped with the kit. Effor
 1. **Sort + filter** — status, open items, last activity. (S)
 2. **Git state per project** — branch, dirty, ahead/behind. (M)
 3. **Last commit** — subject and relative time. (S)
-4. **Toggle TODO items** — a checkbox writes back to `TODO.md` behind a confirm. (M)
+4. **Toggle TODO items** — a checkbox writes back to `TODO.md`. ✓ shipped: one click flips the
+   line in place, gated on the file's mtime, so an edit made in an editor between the read and
+   the click is refused (`409`) and reported with a Reload button instead of being clobbered.
+   Indentation, nesting and CRLF endings survive the write.
 5. **Open actions** — Finder and the configured editor. (S)
 6. **New project** — folder picker plus README/TODO stubs. (M)
 7. **Deep-link sessions** — open a session from the project's newest list. (M)
@@ -85,7 +88,11 @@ Ten to fifteen concrete next steps for every surface shipped with the kit. Effor
 ## Kanban
 
 1. **Insert at drop position** — today a drop appends to the column. (S) ✅ shipped
-2. **Edit a card** — double-click, with markdown notes. (M) ◐ shipped: double-click edit (plain text); markdown open
+2. **Edit a card** — double-click, with markdown notes. ✓ shipped: double-click edits the text;
+   the ✎ button opens a markdown note editor (⌘⏎ saves, Esc cancels) and renders it on the card —
+   headings, lists, task checkboxes, quotes, fenced code, inline code/bold/italic, and links
+   (`http(s)` only; a `javascript:` link renders as plain text). The `toolbox_kanban` tool takes
+   `note` on `add` and a `note` action to set or clear it.
 3. **Metadata** — assignee, label, due date, linked session or task. (M)
 4. **Keyboard move** — pick up, arrow, drop. (S)
 5. **WIP limits** — per column, with a counter and a soft warning. (S)

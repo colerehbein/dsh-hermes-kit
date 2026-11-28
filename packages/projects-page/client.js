@@ -15,6 +15,7 @@ window.__ModuleLoader__.load({
     const API_LIST = '/api/projects-page/projects'
     const API_PROJECT = '/api/projects-page/project'
     const API_MARKS = '/api/projects-page/marks'
+    const API_TODO = '/api/projects-page/todo'
 
     /** Session id → project name, fetched once per client lifetime. */
     let marksCache = null
@@ -56,6 +57,13 @@ window.__ModuleLoader__.load({
       sessionsUnavailable: 'The session index could not be read: {reason}',
       openItem: 'Open item:',
       doneItem: 'Done item:',
+      todoToggle: 'Mark done',
+      todoUntoggle: 'Mark not done',
+      todoSaving: 'Saving TODO.md…',
+      todoSaved: 'TODO.md saved',
+      todoConflict: 'TODO.md changed on disk since this page read it. Reload to see the current file before toggling again.',
+      todoFailed: 'Could not update TODO.md: {reason}',
+      todoReload: 'Reload project',
       events: '{count} events',
       detailReady: '{name} opened',
       filterEmpty: 'No project matches “{query}”.',
@@ -240,6 +248,16 @@ window.__ModuleLoader__.load({
       '.prjp-todoItem{display:flex;gap:8px;align-items:flex-start;padding:2px 0;font-size:13px;line-height:20px}',
       '.prjp-glyph{flex:none;width:16px;font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-tertiary)}',
       '.prjp-todoItem[data-done=true] .prjp-todoText{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}',
+      '.prjp-todoBox[data-busy=true]{opacity:.72}',
+      '.prjp-todoCheck{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;margin:0;border:.5px solid var(--dsw-alias-border-l2);border-radius:3px;background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:10px;line-height:1;cursor:pointer;align-self:center}',
+      '.prjp-todoCheck:hover:not(:disabled){border-color:var(--dsw-alias-label-tertiary);color:var(--dsw-alias-label-primary)}',
+      '.prjp-todoCheck:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}',
+      '.prjp-todoCheck:disabled{cursor:progress}',
+      '.prjp-todoCheck[data-done=true]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}',
+      '.prjp-todoFlash{margin:0 0 6px;font-size:12px;line-height:16px;color:var(--dsw-alias-label-secondary)}',
+      '.prjp-todoFlash[data-tone=error]{color:var(--dsw-alias-state-error-primary)}',
+      '.prjp-todoFlashBtn{margin-left:6px;padding:0;border:0;background:0 0;color:var(--dsw-alias-state-business-primary);font:inherit;cursor:pointer;text-decoration:underline}',
+      '.prjp-todoFlashBtn:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}',
       '.prjp-todoText{overflow-wrap:anywhere;min-width:0}',
       '.prjp-todoHeading{margin:12px 0 4px;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}',
       '.prjp-todoHeading[data-level="1"]{font-size:14px}',
@@ -260,8 +278,9 @@ window.__ModuleLoader__.load({
     ].join('')
 
     /**
-     * One TODO.md line. Checkbox rows carry their own screen-reader label.
-     * @param props - item plus translated labels.
+     * One TODO.md line. A checkbox row is a real button so the marker is
+     * keyboard-reachable; everything else renders as inert text.
+     * @param props - item, its line index, translated labels, toggle handler.
      */
     function TodoLine(props) {
       const item = props.item
@@ -272,11 +291,25 @@ window.__ModuleLoader__.load({
       }
       if (item.kind === 'open' || item.kind === 'done') {
         const done = item.kind === 'done'
+        const busy = props.pending === props.line
         return h(
           'li',
           { className: 'prjp-todoItem', 'data-done': done ? 'true' : 'false' },
-          h('span', { className: 'prjp-glyph', 'aria-hidden': 'true' }, done ? '[x]' : '[ ]'),
-          h('span', { className: 'prjp-sr' }, props.labels[done ? 'doneItem' : 'openItem']),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'prjp-todoCheck',
+              'data-done': done ? 'true' : 'false',
+              disabled: props.disabled || busy,
+              // "Mark done: <text>" — the text is the accessible name, not a
+              // second span, because a screen reader reads the button's label.
+              'aria-label': `${props.labels[done ? 'todoUntoggle' : 'todoToggle']}: ${item.text === '' ? props.labels.emptyItem : item.text}`,
+              title: props.labels[done ? 'todoUntoggle' : 'todoToggle'],
+              onClick: () => props.onToggle(props.line, !done),
+            },
+            h('span', { 'aria-hidden': 'true' }, done ? '✓' : ''),
+          ),
           h('span', { className: 'prjp-todoText' }, item.text === '' ? props.labels.emptyItem : item.text),
         )
       }
@@ -453,6 +486,42 @@ window.__ModuleLoader__.load({
       const data = props.data
       const todo = data.todo
       const [startError, setStartError] = useState(null)
+      // TODO.md live copy: the Host returns the re-read file after a toggle, so
+      // the list reflects the disk instead of a guess about what the write did.
+      const [todoLive, setTodoLive] = useState(null)
+      const [todoPending, setTodoPending] = useState(-1)
+      const [todoFlash, setTodoFlash] = useState(null)
+      const shownTodo = todoLive ?? todo
+      const toggleTodoLine = async (line, done) => {
+        setTodoPending(line)
+        setTodoFlash(null)
+        try {
+          const response = await fetch(API_TODO, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id: data.project.id, line, done, expectedMtime: shownTodo.updatedAt }),
+          })
+          const payload = await response.json()
+          if (payload.error !== undefined) {
+            setTodoFlash({
+              tone: 'error',
+              text: payload.error === 'changed-on-disk' ? t('todoConflict') : t('todoFailed', { reason: payload.error }),
+              reload: payload.error === 'changed-on-disk',
+            })
+            return
+          }
+          setTodoLive(payload.todo)
+          setTodoFlash({ tone: 'ok', text: t('todoSaved'), reload: false })
+        } catch (error) {
+          setTodoFlash({
+            tone: 'error',
+            text: t('todoFailed', { reason: error instanceof Error ? error.message : String(error) }),
+            reload: false,
+          })
+        } finally {
+          setTodoPending(-1)
+        }
+      }
       const startSession = async () => {
         try {
           setStartError(null)
@@ -513,21 +582,39 @@ window.__ModuleLoader__.load({
             { className: 'prjp-sectionHead' },
             h('h2', { className: 'prjp-sectionTitle' }, t('todo')),
             todo.exists
-              ? h('span', { className: 'prjp-sectionMeta' }, t('todoMeta', { open: String(todo.open), done: String(todo.done) }))
+              ? h('span', { className: 'prjp-sectionMeta' }, t('todoMeta', { open: String(shownTodo.open), done: String(shownTodo.done) }))
               : null,
           ),
           todo.exists
             ? h(
                 'div',
-                { className: 'prjp-todoBox' },
+                { className: 'prjp-todoBox', 'data-busy': todoPending >= 0 ? 'true' : 'false' },
+                h(
+                  'p',
+                  { className: 'prjp-todoFlash', 'data-tone': todoFlash?.tone ?? 'ok', role: 'status', 'aria-live': 'polite' },
+                  todoPending >= 0 ? t('todoSaving') : (todoFlash?.text ?? ''),
+                  todoFlash?.reload === true
+                    ? h('button', { type: 'button', className: 'prjp-todoFlashBtn', onClick: props.onReload }, t('todoReload'))
+                    : null,
+                ),
                 h(
                   'ul',
                   { className: 'prjp-todo' },
-                  todo.items.map((item, index) =>
+                  shownTodo.items.map((item, index) =>
                     h(TodoLine, {
-                      key: index,
+                      key: `${index}:${item.kind}:${item.text}`,
+                      line: index,
                       item,
-                      labels: { doneItem: t('doneItem'), openItem: t('openItem'), emptyItem: t('emptyItem') },
+                      pending: todoPending,
+                      disabled: todoPending >= 0,
+                      onToggle: toggleTodoLine,
+                      labels: {
+                        doneItem: t('doneItem'),
+                        openItem: t('openItem'),
+                        emptyItem: t('emptyItem'),
+                        todoToggle: t('todoToggle'),
+                        todoUntoggle: t('todoUntoggle'),
+                      },
                     }),
                   ),
                 ),
@@ -767,7 +854,7 @@ window.__ModuleLoader__.load({
       } else if (detailState.data === null) {
         body = h('p', { className: 'prjp-status prjp-detailWait' }, t('loadingDetail'))
       } else {
-        body = h(ProjectDetailBody, { t, data: detailState.data })
+        body = h(ProjectDetailBody, { t, data: detailState.data, onReload: () => setDetailToken((value) => value + 1) })
       }
 
       return h(
